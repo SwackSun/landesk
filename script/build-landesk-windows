@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# != 0 )); then
+    echo 'Usage: build-landesk-windows' >&2
+    exit 2
+fi
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+build="$root/app/build/landesk/win"
+out="$root/app/build/landesk/windows-package"
+archive="$root/app/rustdesk-cpz/dependencies/libvpx-1.16.0.tar.gz"
+printf '%s  %s\n' 7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c "$archive" | sha256sum -c -
+if [[ ! -f "$build/install/lib/pkgconfig/vpx.pc" || ! -f "$build/install/lib/libvpx.a" ]]; then
+    mkdir -p "$build/vpx-src" "$build/vpx-obj"
+    tar -xzf "$archive" --strip-components=1 -C "$build/vpx-src"
+    (
+        cd "$build/vpx-obj"
+        CROSS=x86_64-w64-mingw32- "$build/vpx-src/configure" --target=x86_64-win64-gcc \
+            --prefix="$build/install" --enable-static --disable-shared --disable-examples \
+            --disable-tools --disable-docs --disable-unit-tests --disable-vp9
+        make -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" install
+    )
+fi
+mkdir -p "$out"
+cd "$root/app/landesk"
+export PKG_CONFIG_PATH="$build/install/lib/pkgconfig" GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc CGO_LDFLAGS='-static -lpthread'
+export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -DLANDESK_MEDIA_FOUNDATION"
+x86_64-w64-mingw32-gcc -O3 -shared -static-libgcc device/windows_h264.c -o "$out/landesk-h264.dll" \
+    -lmfplat -lmfuuid -lwmcodecdspuuid -lstrmiids -lole32 -luuid
+src="$PWD/cmd/landesk"
+tag=$(tr -d '\r\n' < internal/release/VERSION)
+version=$(python3 "$root/script/windows_version.py")
+export CGO_CFLAGS="$CGO_CFLAGS -DLANDESK_PACKAGE_VERSION=$version -DLANDESK_RELEASE_TAG=$tag"
+obj="$build/landesk-$version.o"
+(cd "$src" && x86_64-w64-mingw32-windres -DLANDESK_VERSION_PARTS="${version//./,},0" -DLANDESK_TAG="$tag" -DLANDESK_PACKAGE_VERSION="$version" -DLANDESK_SERVICE -O coff landesk.rc "$obj")
+go build -buildvcs=false -mod=readonly -trimpath -tags landesk_service -ldflags="-s -w -H=windowsgui -extldflags '$obj'" \
+    -o "$out/landesk.exe" ./cmd/landesk
+mkdir -p "$out/licenses/libvpx"
+for file in LICENSE PATENTS; do
+    tar -xOzf "$archive" "libvpx-1.16.0/$file" > "$out/licenses/libvpx/$file"
+done
+go_root=$(go env GOROOT)
+go_license="$go_root/LICENSE"
+if [[ ! -f "$go_license" ]]; then
+    go_license="/usr/share/doc/$(basename "$go_root" | sed 's/^go-/golang-/')-go/copyright"
+fi
+install -Dm644 "$go_license" "$out/licenses/go/LICENSE"
+sys=$(go list -mod=readonly -m -f '{{.Dir}}' golang.org/x/sys)
+install -Dm644 "$sys/LICENSE" "$out/licenses/x-sys/LICENSE"
+install -Dm644 "$root/LICENSE" "$out/licenses/landesk/LICENSE"
+proto=$(go list -mod=readonly -m -f '{{.Dir}}' google.golang.org/protobuf)
+install -Dm644 "$proto/LICENSE" "$out/licenses/protobuf/LICENSE"
+compress=$(go list -mod=readonly -m -f '{{.Dir}}' github.com/klauspost/compress)
+install -Dm644 "$compress/LICENSE" "$out/licenses/compress/LICENSE"
+install -Dm644 "$compress/zstd/internal/xxhash/LICENSE.txt" "$out/licenses/xxhash/LICENSE.txt"
+bash "$root/script/landesk-pairing-licenses" > "$out/licenses/pairing.txt"

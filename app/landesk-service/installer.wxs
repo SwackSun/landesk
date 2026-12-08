@@ -1,0 +1,81 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="landesk" Manufacturer="LAN Desk" Version="$(PackageVersion)"
+           Language="2052" Codepage="936" Scope="perMachine" UpgradeCode="40CBE2CF-560A-46AE-B1F4-3805870D49EF">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="已安装更新版本的 landesk。"/>
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLDIR"/>
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Condition="NOT Installed" Order="20"/>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="20"/>
+    </UI>
+    <Property Id="LANDESKAUTOUPDATE" Secure="yes"/>
+    <Property Id="INSTALLDIR" Secure="yes"/>
+    <Property Id="SHARINGUSERSID" Secure="yes">
+      <RegistrySearch Id="PreviousSharingUser" Root="HKLM" Key="Software\LANDeskHost\InstallState\LANDeskHost"
+                      Name="SharingUserSid" Type="raw" Bitness="always64"/>
+    </Property>
+    <SetProperty Id="SHARINGUSERSID" Value="[UserSID]" After="AppSearch" Condition="NOT SHARINGUSERSID" Sequence="both"/>
+    <Property Id="PREVIOUSINSTALLDIR">
+      <RegistrySearch Id="PreviousLocation" Root="HKLM" Key="Software\LANDeskHost\InstallState\LANDeskHost"
+                      Name="InstallLocation" Type="raw" Bitness="always64"/>
+    </Property>
+    <Property Id="PREVIOUSSERVICESTART" Secure="yes">
+      <RegistrySearch Id="PreviousServiceStart" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\LANDeskHost"
+                      Name="Start" Type="raw" Bitness="always64"/>
+    </Property>
+    <CustomAction Id="RestoreDisabledHost" FileRef="FrontendExe" ExeCommand="--host-service-off"
+                  Execute="deferred" Impersonate="no" Return="check"/>
+    <InstallExecuteSequence>
+      <Custom Action="RestoreDisabledHost" After="StartServices" Condition="NOT REMOVE AND PREVIOUSSERVICESTART=&quot;#4&quot;"/>
+    </InstallExecuteSequence>
+    <SetProperty Id="INSTALLDIR" Value="[PREVIOUSINSTALLDIR]" Before="CostInitialize"
+                 Condition="PREVIOUSINSTALLDIR AND NOT INSTALLDIR" Sequence="both"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="LANDeskHost"/>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <StandardDirectory Id="DesktopFolder"/>
+    <Icon Id="LANDesk.ico" SourceFile="$(Root)\app\landesk\cmd\landesk\landesk.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="LANDesk.ico"/>
+    <Feature Id="Main" Title="LAN Desk" Level="1">
+      <ComponentGroupRef Id="Files"/>
+    </Feature>
+    <ComponentGroup Id="Files" Directory="INSTALLDIR">
+      <Component Id="Backend" Guid="D67B95F1-A9F6-4B80-B48C-08348AF7E00B">
+        <File Source="$(Payload)\LANDeskHost.exe" KeyPath="yes"/>
+        <ServiceInstall Id="InstallHost" Name="LANDeskHost" DisplayName="LAN Desk Host"
+                        Description="为已通过配对和连接密码验证的 LAN Desk 会话提供桌面共享。"
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="--service"/>
+        <ServiceControl Id="ControlHost" Name="LANDeskHost" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+        <RegistryValue Root="HKLM" Key="Software\LANDeskHost\InstallState\LANDeskHost"
+                       Name="InstallLocation" Type="string" Value="[INSTALLDIR]"/>
+        <RegistryValue Root="HKLM" Key="Software\LANDeskHost\InstallState\LANDeskHost"
+                       Name="SharingUserSid" Type="string" Value="[SHARINGUSERSID]"/>
+      </Component>
+      <Component Id="Frontend" Guid="394F0A7B-A713-43C0-BC3E-2A027C18321D">
+        <File Id="FrontendExe" Source="$(Frontend)\landesk.exe" KeyPath="yes">
+          <Shortcut Id="Menu" Directory="ProgramMenuFolder" Name="landesk" Advertise="yes" WorkingDirectory="INSTALLDIR" Icon="LANDesk.ico"/>
+          <Shortcut Id="Desktop" Directory="DesktopFolder" Name="landesk" Advertise="yes" WorkingDirectory="INSTALLDIR" Icon="LANDesk.ico"/>
+        </File>
+      </Component>
+      <Component><File Source="$(Root)\LICENSE" Name="landesk-MIT.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\pairing.txt" Name="Pairing-LICENSES.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\x-sys\LICENSE" Name="x-sys-LICENSE.txt"/></Component>
+      <Component><File Source="$(Frontend)\landesk-h264.dll"/></Component>
+      <Component><File Source="$(Payload)\sciter.dll"/></Component>
+      <Component><File Source="$(Payload)\sciter-license.htm"/></Component>
+      <Component><File Source="$(Payload)\Native-libraries.txt"/></Component>
+      <Component><File Source="$(Root)\upstream\rustdesk\LICENCE" Name="RustDesk-AGPL.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\go\LICENSE" Name="Go-LICENSE.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\protobuf\LICENSE" Name="protobuf-LICENSE.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\compress\LICENSE" Name="compress-LICENSE.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\libvpx\LICENSE" Name="libvpx-LICENSE.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\libvpx\PATENTS" Name="libvpx-PATENTS.txt"/></Component>
+      <Component><File Source="$(Frontend)\licenses\xxhash\LICENSE.txt" Name="xxhash-LICENSE.txt"/></Component>
+      <Component><File Source="$(Payload)\Rust-libraries.txt"/></Component>
+      <Component><File Source="$(Root)\app\landesk-service\rust-notices.txt"/></Component>
+      <Component><File Source="$(Payload)\Tokio-LICENSE.txt"/></Component>
+      <Component><File Source="$(Root)\app\landesk\USAGE.zh-CN.md"/></Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

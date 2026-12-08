@@ -1,0 +1,390 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -261,6 +261,6 @@
+ [package.metadata.winres]
+ LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
+-ProductName = "RustDesk"
+-FileDescription = "RustDesk Remote Desktop"
+-OriginalFilename = "rustdesk.exe"
++ProductName = "landesk"
++FileDescription = "landesk"
++OriginalFilename = "LANDeskHost.exe"
+ 
+--- a/src/ui.rs
++++ b/src/ui.rs
+@@ -867,3 +867,9 @@
++#[cfg(windows)]
++pub fn get_icon() -> String {
++    include_str!("../res/landesk-icon.uri").to_owned()
++}
++
++#[cfg(not(windows))]
+ pub fn get_icon() -> String {
+     // 128x128
+     #[cfg(target_os = "macos")]
+--- a/libs/hbb_common/src/config.rs
++++ b/libs/hbb_common/src/config.rs
+@@ -68,7 +68,7 @@
+     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
+     pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("".to_owned());
+     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
+-    pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());
++    pub static ref APP_NAME: RwLock<String> = RwLock::new("LANDeskHost".to_owned());
+     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
+     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
+     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
+@@ -113,7 +113,7 @@
+     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+ ];
+ 
+-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
++pub const RENDEZVOUS_SERVERS: &[&str] = &["127.0.0.1"];
+ pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+ 
+ pub const RENDEZVOUS_PORT: i32 = 21116;
+--- a/src/core_main.rs
++++ b/src/core_main.rs
+@@ -46,7 +46,31 @@
+     if !crate::common::global_init() {
+         return None;
+     }
+-    crate::load_custom_client();
++    // The verified desktop frontend uses the worker credential only on loopback.
++    {
++        let mut policy = config::OVERWRITE_SETTINGS.write().unwrap();
++        for (key, value) in [
++            ("approve-mode", "password"), ("verification-method", "use-temporary-password"), ("temporary-password-length", "10"),
++            ("direct-server", "Y"), ("direct-access-port", "32109"),
++            ("enable-keyboard", "Y"), ("enable-file-transfer", "N"), ("enable-terminal", "N"),
++            ("enable-clipboard", "N"), ("enable-file-copy-paste", "N"), ("enable-tunnel", "N"),
++            ("enable-camera", "N"), ("enable-audio", "N"), ("enable-remote-printer", "N"),
++            ("enable-remote-restart", "N"), ("enable-record-session", "N"),
++            ("enable-privacy-mode", "N"), ("enable-block-input", "N"),
++            ("allow-remote-config-modification", "N"),
++            ("enable-lan-discovery", "N"), ("allow-auto-update", "N"), ("enable-check-update", "N"),
++        ] {
++            policy.insert(key.to_owned(), value.to_owned());
++        }
++        drop(policy);
++        let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();
++        for (key, value) in [
++            ("register-device", "N"), ("enable-perm-change-in-accept-window", "N"),
++            ("hide-elevate-button-in-accept-window", "Y"),
++        ] {
++            builtin.insert(key.to_owned(), value.to_owned());
++        }
++    }
+     #[cfg(windows)]
+     if !crate::platform::windows::bootstrap() {
+         // return None to terminate the process
+@@ -394,8 +418,7 @@
+                     .ok();
+                 hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+             }
+-            #[cfg(windows)]
+-            crate::privacy_mode::restore_reg_connectivity(true, false);
++            // LAN Desk does not manage display privacy settings.
+             #[cfg(any(target_os = "linux", target_os = "windows"))]
+             {
+                 crate::start_server(true, false);
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -19,8 +19,9 @@
+ #[cfg(not(any(target_os = "android", target_os = "ios", feature = "flutter")))]
+ fn main() -> std::process::ExitCode {
+     #[cfg(windows)]
+-    if let Some(exit_code) = platform::handle_service_control() {
+-        return exit_code;
++    if std::env::args().len() != 2 || !matches!(std::env::args().nth(1).as_deref(),
++                 Some("--service" | "--server" | "--cm" | "--version")) {
++        return std::process::ExitCode::FAILURE;
+     }
+     #[cfg(all(windows, not(feature = "inline")))]
+     unsafe {
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -1348,23 +1348,7 @@
+ 
+ fn get_valid_subkey() -> String {
+     let app_name = crate::get_app_name();
+-    let subkey = format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}");
+-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+-        return subkey;
+-    }
+-    let subkey = get_subkey(IS1, false);
+-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+-        return subkey;
+-    }
+-    let subkey = get_subkey(IS1, true);
+-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+-        return subkey;
+-    }
+-    let subkey = get_subkey(&app_name, true);
+-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+-        return subkey;
+-    }
+-    return get_subkey(&app_name, false);
++    format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}")
+ }
+ 
+ // Return install options other than InstallLocation.
+--- a/src/privacy_mode/win_topmost_window.rs
++++ b/src/privacy_mode/win_topmost_window.rs
+@@ -30,7 +30,7 @@
+ pub(super) const PRIVACY_MODE_IMPL: &str = "privacy_mode_impl_mag";
+ 
+ pub const ORIGIN_PROCESS_EXE: &'static str = "C:\\Windows\\System32\\RuntimeBroker.exe";
+-pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_rustdesk.exe";
++pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_LANDeskHost.exe";
+ pub const INJECTED_PROCESS_EXE: &'static str = WIN_TOPMOST_INJECTED_PROCESS_EXE;
+ pub(super) const PRIVACY_WINDOW_CLASS: &'static str = "RustDeskPrivacyWindowClass";
+ pub(super) const PRIVACY_WINDOW_NAME: &'static str = "RustDeskPrivacyWindow";
+--- a/src/rendezvous_mediator.rs
++++ b/src/rendezvous_mediator.rs
+@@ -310,85 +310,7 @@
+     }
+ 
+     pub async fn start_all() {
+-        crate::test_nat_type();
+-        if config::is_outgoing_only() {
+-            loop {
+-                sleep(1.).await;
+-            }
+-        }
+-        crate::hbbs_http::sync::start();
+-        #[cfg(target_os = "windows")]
+-        if crate::platform::is_installed() && crate::is_server() {
+-            crate::updater::start_auto_update();
+-        }
+-        check_zombie();
+-        let server = new_server();
+-        if config::option2bool("stop-service", &Config::get_option("stop-service")) {
+-            crate::test_rendezvous_server();
+-        }
+-        let server_cloned = server.clone();
+-        tokio::spawn(async move {
+-            direct_server(server_cloned).await;
+-        });
+-        #[cfg(target_os = "android")]
+-        let start_lan_listening = true;
+-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+-        let start_lan_listening = crate::platform::is_installed();
+-        if start_lan_listening {
+-            std::thread::spawn(move || {
+-                allow_err!(super::lan::start_listening());
+-            });
+-        }
+-        scrap::codec::test_av1();
+-        *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
+-        loop {
+-            let timeout = Arc::new(RwLock::new(CONNECT_TIMEOUT));
+-            let conn_start_time = Instant::now();
+-            *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
+-            if !config::option2bool("stop-service", &Config::get_option("stop-service"))
+-                && !crate::platform::installing_service()
+-            {
+-                let mut futs = Vec::new();
+-                let servers = Config::get_rendezvous_servers();
+-                SHOULD_EXIT.store(false, Ordering::SeqCst);
+-                MANUAL_RESTARTED.store(false, Ordering::SeqCst);
+-                for host in servers.clone() {
+-                    let server = server.clone();
+-                    let timeout = timeout.clone();
+-                    futs.push(tokio::spawn(async move {
+-                        if let Err(err) = Self::start(server, host).await {
+-                            let err = format!("rendezvous mediator error: {err}");
+-                            // When user reboot, there might be below error, waiting too long
+-                            // (CONNECT_TIMEOUT 18s) will make user think there is bug
+-                            if err.contains("10054") || err.contains("11001") {
+-                                // No such host is known. (os error 11001)
+-                                // An existing connection was forcibly closed by the remote host. (os error 10054): also happens for UDP
+-                                *timeout.write().unwrap() = 3000;
+-                            }
+-                            log::error!("{err}");
+-                        }
+-                        // SHOULD_EXIT here is to ensure once one exits, the others also exit.
+-                        SHOULD_EXIT.store(true, Ordering::SeqCst);
+-                    }));
+-                }
+-                join_all(futs).await;
+-            } else {
+-                server.write().unwrap().close_connections();
+-            }
+-            Config::reset_online();
+-            let timeout = *timeout.read().unwrap();
+-            // Subscribe before checking the flag so a restart cannot miss the wait.
+-            let restarted = MANUAL_RESTART_NOTIFY.notified();
+-            if !MANUAL_RESTARTED.load(Ordering::SeqCst) {
+-                let elapsed = conn_start_time.elapsed().as_millis() as u64;
+-                if elapsed < timeout {
+-                    wait_for_retry(((timeout - elapsed) / 1000) as _, restarted).await;
+-                }
+-            } else {
+-                // https://github.com/rustdesk/rustdesk/issues/12233
+-                sleep(0.033).await;
+-            }
+-        }
++        direct_server(new_server()).await;
+     }
+ 
+     fn get_host_prefix(host: &str) -> String {
+@@ -1410,7 +1332,7 @@
+         ) || option2bool("stop-service", &Config::get_option("stop-service"));
+         if !disabled && listener.is_none() {
+             port = get_direct_port();
+-            match hbb_common::tcp::listen_any(port as _).await {
++            match tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port as u16)).await {
+                 Ok(l) => {
+                     listener = Some(l);
+                     log::info!(
+@@ -1425,12 +1347,7 @@
+                         port,
+                         err
+                     );
+-                    loop {
+-                        if port != get_direct_port() {
+-                            break;
+-                        }
+-                        sleep(1.).await;
+-                    }
++                    sleep(1.).await;
+                 }
+             }
+         }
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -733,8 +733,7 @@
+         #[cfg(any(target_os = "macos", target_os = "linux"))]
+         wait_initial_config_sync().await;
+         allow_err!(crate::trusted_devices::initialize());
+-        #[cfg(target_os = "windows")]
+-        crate::platform::try_kill_broker();
++        // Privacy mode is disabled. Other editions own their display brokers.
+         #[cfg(feature = "hwcodec")]
+         scrap::hwcodec::start_check_process();
+         crate::RendezvousMediator::start_all().await;
+--- a/libs/base/protos/message.proto
++++ b/libs/base/protos/message.proto
+@@ -323,6 +323,8 @@
+   int32 width = 4;
+   int32 height = 5;
+   bytes colors = 6;
++  // Original Windows AND/XOR bitmap when colors contains the outlined fallback.
++  bytes landesk_mono_mask = 1001;
+ }
+ 
+ message CursorPosition {
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -323,6 +323,11 @@
+         Ok(CursorData {
+             id: hcursor,
+             colors: cbits.into(),
++            landesk_mono_mask: if do_outline && !ii.is_color() {
++                mbits.into()
++            } else {
++                Default::default()
++            },
+             hotx: ii.0.xHotspot as _,
+             hoty: ii.0.yHotspot as _,
+             width: width as _,
+--- a/src/server/input_service.rs
++++ b/src/server/input_service.rs
+@@ -540,7 +540,7 @@
+         self.shapes
+             .entry(cd.id)
+             .or_insert_with(|| {
+-                *bytes += cd.colors.len();
++                *bytes += cd.colors.len() + cd.landesk_mono_mask.len();
+                 msg.clone()
+             })
+             .clone()
+@@ -555,7 +555,12 @@
+     mut data: CursorData,
+     compress: impl FnOnce(&[u8]) -> Vec<u8>,
+ ) -> Arc<Message> {
+-    data.id = crate::cursor_content_id(data.width, data.height, data.hotx, data.hoty, &data.colors);
++    let pixels = if data.landesk_mono_mask.is_empty() {
++        &data.colors
++    } else {
++        &data.landesk_mono_mask
++    };
++    data.id = crate::cursor_content_id(data.width, data.height, data.hotx, data.hoty, pixels);
+     if let Some(msg) = cursor_data_message(data.id) {
+         return msg;
+     }
+--- a/src/ipc/auth.rs
++++ b/src/ipc/auth.rs
+@@ -617,4 +617,21 @@
+     };
+     paths_refer_to_same_file(&peer_exe, &expected_path)
++}
++
++// Only the installed interactive frontend in this worker's session gets the
++// local desktop credential. It never enters the general IPC command handler.
++#[cfg(windows)]
++pub(crate) fn is_landesk_frontend(stream: &Connection) -> bool {
++    let (authorized, pid, peer_session, session, _, _) = stream.server_authorization_status();
++    if !authorized || session.unwrap_or(0) == 0 || peer_session != session {
++        return false;
++    }
++    let Some(peer) = pid.and_then(|p| peer_exe_canonical_path_by_pid(p).ok()) else {
++        return false;
++    };
++    let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
++        return false;
++    };
++    executable_paths_match(&peer, &exe.with_file_name("landesk.exe"))
+ }
+ 
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -639,4 +639,12 @@
+                         // - `_portable_service`: portable-service listener + handshake policy
+                         // - service-scoped postfixes: service-specific listener/authorization
++                        if crate::common::is_server() && ipc_auth::is_landesk_frontend(&stream) {
++                            let credential = password::temporary_password();
++                            tokio::spawn(async move {
++                                let _ = stream.send_raw(credential.into_bytes().into()).await;
++                                let _ = stream.next_timeout(2000).await;
++                            });
++                            continue;
++                        }
+                         if !authorize_windows_main_ipc_connection(&stream, &postfix) {
+                             continue;
+--- a/src/ipc/windows.rs
++++ b/src/ipc/windows.rs
+@@ -65,6 +65,19 @@
+     // https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format
+     // https://learn.microsoft.com/en-us/windows/win32/secauthz/ace-strings
+     // https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings
+-    let sddl = format!("O:{owner}D:P(A;;GA;;;SY)(A;;GA;;;{owner})(A;;0x{CLIENT_ACCESS:x};;;WD)");
++    // The interactive SYSTEM worker serves only the desktop user enrolled by the installer.
++    let trustee = if crate::common::is_server() {
++        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
++        let key = RegKey::predef(HKEY_LOCAL_MACHINE)
++            .open_subkey(r"Software\LANDeskHost\InstallState\LANDeskHost")?;
++        let sid: String = key.get_value("SharingUserSid")?;
++        if !sid.starts_with("S-1-") || !sid[2..].split('-').all(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())) {
++            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid sharing account SID"));
++        }
++        sid
++    } else {
++        "WD".to_owned()
++    };
++    let sddl = format!("O:{owner}D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;{owner})(A;;0x{CLIENT_ACCESS:x};;;{trustee})");
+     SecurityAttributes::from_sddl(&sddl)
+ }
+@@ -173,4 +173,12 @@
+             .context("Failed to read IPC server access rule")?;
+         let header = unsafe { &*(ace as *const ACE_HEADER) };
++        // The LAN worker explicitly denies network logons before its local allow rules.
++        if header.AceType == 1 && usize::from(header.AceSize) >= std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
++            let deny = unsafe { &*(ace as *const windows::Win32::Security::ACCESS_DENIED_ACE) };
++            let sid = PSID(std::ptr::addr_of!(deny.SidStart) as *mut c_void);
++            if unsafe { IsWellKnownSid(sid, windows::Win32::Security::WinNetworkSid).as_bool() } {
++                continue;
++            }
++        }
+         if header.AceType != ACCESS_ALLOWED_ACE_TYPE_U8
+             || usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>()

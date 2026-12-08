@@ -1,0 +1,37 @@
+#pragma once
+#include <stdint.h>
+enum { UPDATE_IDLE, UPDATE_OFFER, UPDATE_RETRY, UPDATE_EXIT, UPDATE_PROGRESS };
+void ui_update(int state, const char *message);
+int ui_run(int tray_start);
+unsigned long landesk_service_status(void);
+unsigned long landesk_apply_service(int enabled);
+unsigned long landesk_disable_service(void);
+int input_desktop_active(void);
+void ui_clipboard(int role, unsigned capabilities, unsigned enabled);
+unsigned clip_sequence(void);
+unsigned clip_desktop_epoch(void);
+void clip_watch_desktop(int enable);
+int clip_read_text(unsigned sequence, void **result, int *length);
+int clip_write_text(const void *text, int length);
+void ui_controlled(unsigned session, const char *peer);
+void ui_notice(const char *text);
+void ui_task_done(int mode, const char *text, int needs_password);
+void ui_add(int control, const char *text);
+void ui_password(const char *pass);
+enum { MODE_CONNECT, MODE_NATIVE, MODE_REQUIRE_UAC };
+void ui_host_mode(int service);
+void ui_frame(const uint8_t *bgra);
+void ui_dimensions(int w, int h, int vkeys);
+typedef struct video video;
+video *capture_new(int w, int h, int *sw, int *sh);
+void video_free(video *v);
+enum { CAPTURE_ERROR, CAPTURE_READY, CAPTURE_PAUSED, CAPTURE_RESIZED };
+int release_mouse_button(int press_mask);
+int capture_h264(video *v);
+void capture_rate(video *v, unsigned bps);
+int capture_frame(video *v, const uint8_t **data, unsigned *size);
+video *decoder_new(void);
+int decode_frame(video *v, const uint8_t *data, unsigned size);
+int mouse_action(int mask, int x, int y);
+int key_action(int key, int down);
+int text_action(const char *s);

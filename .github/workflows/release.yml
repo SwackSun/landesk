@@ -45,17 +45,39 @@ jobs:
           deb="landesk_${pkgver}_amd64.deb"
           ipk="landesk-cpz_${pkgver}_aarch64.ipk"
           sources="landesk-$TAG-sources.tar.gz"
+          msi="landesk-$TAG-windows-x64.msi"
+          platforms=$(cat "src/$meta/platforms" 2>/dev/null || echo ubuntu-zero)
+          case "$platforms" in
+            ubuntu-zero) packages=("$deb" "$ipk");;
+            windows) packages=("$msi");;
+            ubuntu-zero-windows) packages=("$deb" "$ipk" "$msi");;
+            *) exit 1;;
+          esac
           cp "src/$meta/SHA256SUMS" inputs/
           cd inputs
-          diff -u <(printf '%s\n' "$deb" "$ipk" "$sources" | sort) <(awk '{print $2}' SHA256SUMS | sort)
+          diff -u <(printf '%s\n' "${packages[@]}" "$sources" | sort) <(awk '{print $2}' SHA256SUMS | sort)
           sha256sum --strict -c SHA256SUMS
-          [[ $(dpkg-deb -f "$deb" Architecture) == amd64 && $(dpkg-deb -f "$deb" Version) == "$pkgver" ]]
-          ar p "$ipk" control.tar.gz | tar -xzO ./control > "$RUNNER_TEMP/ipk-control"
-          grep -Fx "Version: $pkgver" "$RUNNER_TEMP/ipk-control"
-          grep -Fx 'Architecture: aarch64' "$RUNNER_TEMP/ipk-control"
+          if [[ $platforms == ubuntu-zero* ]]; then
+            [[ $(dpkg-deb -f "$deb" Architecture) == amd64 && $(dpkg-deb -f "$deb" Version) == "$pkgver" ]]
+            ar p "$ipk" control.tar.gz | tar -xzO ./control > "$RUNNER_TEMP/ipk-control"
+            grep -Fx "Version: $pkgver" "$RUNNER_TEMP/ipk-control"
+            grep -Fx 'Architecture: aarch64' "$RUNNER_TEMP/ipk-control"
+          fi
           tar -tzf "$sources" > "$RUNNER_TEMP/source-files"
           grep -Fx "landesk-$TAG/upstream/rustdesk/LICENCE" "$RUNNER_TEMP/source-files"
           grep -Fx "landesk-$TAG/upstream/rustdesk/libs/hbb_common/Cargo.toml" "$RUNNER_TEMP/source-files"
+          if [[ $platforms == *windows ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y msitools
+            msiinfo suminfo "$msi" | grep '^Template: x64;'
+            msiinfo export "$msi" Property | tr -d '\r' > "$RUNNER_TEMP/msi-properties"
+            version=$(python3 ../src/script/windows_version.py)
+            grep -Fx $'ProductVersion\t'"$version" "$RUNNER_TEMP/msi-properties"
+            grep -Fxi $'UpgradeCode\t{40CBE2CF-560A-46AE-B1F4-3805870D49EF}' "$RUNNER_TEMP/msi-properties"
+            for f in app/landesk-service/backend.patch script/build-landesk-service.py script/build-landesk-windows; do
+              grep -Fx "landesk-$TAG/$f" "$RUNNER_TEMP/source-files"
+            done
+          fi
           args=()
           if [[ "$TAG" == *.rc* ]]; then args+=(--prerelease); fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
@@ -63,7 +85,7 @@ jobs:
           fi
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
           gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/uploaded"
-          assets=("$deb" "$ipk" "$sources" SHA256SUMS)
+          assets=("${packages[@]}" "$sources" SHA256SUMS)
           for asset in "${assets[@]}"; do
             if ! grep -Fxq "$asset" "$RUNNER_TEMP/uploaded"; then
               [[ "$draft" == true ]]

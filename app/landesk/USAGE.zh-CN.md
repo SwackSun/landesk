@@ -1,6 +1,10 @@
 # LANDesk 局域网远程桌面
 
-Ubuntu 与 CardputerZero 可以在同一局域网或已路由的私有网络中互相控制。双方均需安装 LANDesk。
+Windows、Ubuntu 与 CardputerZero 可以在同一局域网或已路由的私有网络中互相控制。双方均需安装 LANDesk。
+
+## Windows x64
+
+运行 MSI 并按 Windows 提示授权安装服务。在开始菜单打开 landesk，使用「更多」菜单管理共享服务或登录自启。「更多 → 关于 LANDesk」显示应用标签、Sciter 署名以及此版本的对应源码下载入口。安装目录包含 RustDesk、Tokio、Go、xxhash 和原生库的许可声明。
 
 ## Ubuntu amd64
 

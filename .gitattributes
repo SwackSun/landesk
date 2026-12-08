@@ -1,0 +1,3 @@
+script/build-landesk-* text eol=lf
+script/landesk-pairing-licenses text eol=lf
+app/landesk-service/backend.patch text eol=lf whitespace=-blank-at-eol

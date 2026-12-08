@@ -1,5 +1,7 @@
 # Third-party notices
 
+The Windows installer includes a modified AGPLv3 RustDesk host, Sciter from SDK revision f33df075d9eb2f8d252cb88f1b2c8096e56197ed, and the LANDesk frontend. The installer includes the pinned Sciter EULA, Rust build inventory, native library notices, Tokio 1.44.2 MIT text and the separate xxhash MIT text. See [host build inputs and changes](app/landesk-service/BUILD.md).
+
 | Component | Use and licensing |
 | --- | --- |
 | LANDesk | The controller, desktop application, and integration scripts use the [project MIT license](LICENSE). |

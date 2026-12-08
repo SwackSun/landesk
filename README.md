@@ -1,8 +1,12 @@
 # LANDesk
 
-LANDesk shares a desktop between Ubuntu on X11 and CardputerZero over a private network. Pair the devices with the code shown on the host. This release includes the Ubuntu amd64 DEB and the Zero aarch64 IPK.
+LANDesk shares a desktop between Windows x64, Ubuntu on X11 and CardputerZero over a private network. Pair the devices with the code shown on the host. Release v1.1.9 includes the Windows x64 MSI, Ubuntu amd64 DEB and Zero aarch64 IPK.
 
 [Download the release](https://github.com/SwackSun/landesk/releases) · [Installation and pairing guide](app/landesk/USAGE.zh-CN.md)
+
+## Build Windows x64
+
+The Windows MSI includes a modified RustDesk host and the Sciter runtime. The corresponding source and installer are in this tree. [Build Windows](app/landesk-service/BUILD.md)
 
 ## Build Ubuntu
 

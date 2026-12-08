@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64" width="256" height="256">
+  <defs>
+    <linearGradient id="face" x1="24" y1="6" x2="34" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffb63b"/>
+      <stop offset=".46" stop-color="#ff8a20"/>
+      <stop offset="1" stop-color="#f3600d"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="170%" height="180%">
+      <feGaussianBlur stdDeviation="1.55"/>
+    </filter>
+    <path id="letter" d="M26.8 6h13.7L24 39h31.8l-6.5 12.8a2.2 2.2 0 0 1-2 1.2H7.8a2.2 2.2 0 0 1-2-3.2z"/>
+  </defs>
+  <use xlink:href="#letter" transform="translate(1.6 5.3)" fill="#542408" opacity=".38" filter="url(#shadow)"/>
+  <path d="m40.5 6 1.8 2.7L26.8 39H24zm15.3 33 1.7 2.9L51 54.5q-.7 1.5-2.5 1.5H9.2q-1.6 0-2.4-1.4l-1.2-2.5L47 51.6z" fill="#aa400b"/>
+  <use xlink:href="#letter" fill="url(#face)"/>
+  <path d="M26.8 6h13.7l-.9 1.8H25.9zM24 39h31.8l-.8 1.6H23.2z" fill="#ffd77b" opacity=".85"/>
+</svg>
