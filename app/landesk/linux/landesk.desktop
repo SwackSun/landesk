@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=landesk
+Comment=Connect to or share a desktop on the LAN
+Comment[zh_CN]=连接局域网设备或共享本机桌面
+Exec=landesk --gui
+Icon=landesk
+Terminal=false
+Categories=Network;RemoteAccess;

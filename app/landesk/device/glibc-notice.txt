@@ -1,0 +1,4 @@
+The display and playback helpers use the GNU C Library supplied by the firmware.
+GNU C Library is copyright the Free Software Foundation, Inc. and other contributors.
+It is distributed under the GNU Lesser General Public License, version 2.1 or later.
+The license is included in COPYING.LIB. Source: https://sourceware.org/glibc/

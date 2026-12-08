@@ -1,0 +1,4 @@
+/app/build/
+/app/out/
+/tmp/
+__pycache__/

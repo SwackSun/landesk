@@ -1,0 +1,81 @@
+name: Publish LANDesk
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Verify tagged inputs and publish the tested packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.rc[1-9][0-9]*)?$ ]]
+          url="https://github.com/$GH_REPO.git"
+          git init -q src
+          git -C src fetch -q --depth=2 "$url" "refs/tags/$TAG:refs/tags/$TAG"
+          git -C src checkout -q --detach "$TAG"
+          meta="releases/$TAG"
+          source_commit=$(cat "src/$meta/source-commit")
+          [[ $(git -C src rev-parse HEAD^) == "$source_commit" ]]
+          [[ $(cat src/app/landesk/internal/release/VERSION) == "$TAG" ]]
+          git -C src diff --quiet HEAD^ HEAD -- . ":(exclude)$meta/"
+          git init -q inputs
+          git -C inputs fetch -q --depth=1 "$url" "refs/heads/release-inputs/$TAG"
+          [[ $(git -C inputs rev-parse FETCH_HEAD) == "$(cat "src/$meta/input-commit")" ]]
+          git -C inputs checkout -q --detach FETCH_HEAD
+          ver=${TAG#v}
+          pkgver=${ver/.rc/~rc}
+          deb="landesk_${pkgver}_amd64.deb"
+          ipk="landesk-cpz_${pkgver}_aarch64.ipk"
+          sources="landesk-$TAG-sources.tar.gz"
+          cp "src/$meta/SHA256SUMS" inputs/
+          cd inputs
+          diff -u <(printf '%s\n' "$deb" "$ipk" "$sources" | sort) <(awk '{print $2}' SHA256SUMS | sort)
+          sha256sum --strict -c SHA256SUMS
+          [[ $(dpkg-deb -f "$deb" Architecture) == amd64 && $(dpkg-deb -f "$deb" Version) == "$pkgver" ]]
+          ar p "$ipk" control.tar.gz | tar -xzO ./control > "$RUNNER_TEMP/ipk-control"
+          grep -Fx "Version: $pkgver" "$RUNNER_TEMP/ipk-control"
+          grep -Fx 'Architecture: aarch64' "$RUNNER_TEMP/ipk-control"
+          tar -tzf "$sources" > "$RUNNER_TEMP/source-files"
+          grep -Fx "landesk-$TAG/upstream/rustdesk/LICENCE" "$RUNNER_TEMP/source-files"
+          grep -Fx "landesk-$TAG/upstream/rustdesk/libs/hbb_common/Cargo.toml" "$RUNNER_TEMP/source-files"
+          args=()
+          if [[ "$TAG" == *.rc* ]]; then args+=(--prerelease); fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "LANDesk $TAG" --notes-file "../src/$meta/notes.md" "${args[@]}"
+          fi
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/uploaded"
+          assets=("$deb" "$ipk" "$sources" SHA256SUMS)
+          for asset in "${assets[@]}"; do
+            if ! grep -Fxq "$asset" "$RUNNER_TEMP/uploaded"; then
+              [[ "$draft" == true ]]
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+          gh release download "$TAG" --dir "$RUNNER_TEMP/downloads"
+          diff -u <(printf '%s\n' "${assets[@]}" | sort) <(ls -1 "$RUNNER_TEMP/downloads" | sort)
+          for asset in "${assets[@]}"; do cmp "$asset" "$RUNNER_TEMP/downloads/$asset"; done
+          if [[ "$draft" == true ]]; then
+            latest=false
+            if [[ "$TAG" != *.rc* ]]; then
+              current=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+              if [[ -z "$current" || $(printf '%s\n' "$current" "$TAG" | sort -V | tail -1) == "$TAG" ]]; then latest=true; fi
+            fi
+            gh release edit "$TAG" --draft=false --latest="$latest" "${args[@]}"
+          fi

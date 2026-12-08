@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root/app/landesk"
+[[ $(dpkg --print-architecture) == amd64 ]] || { echo 'Build on Ubuntu amd64.' >&2; exit 1; }
+build="$root/app/build/landesk/linux"
+prefix="$build/install"
+archive="$root/app/rustdesk-cpz/dependencies/libvpx-1.16.0.tar.gz"
+if [[ ! -f "$prefix/lib/libvpx.a" ]]; then
+    printf '%s  %s\n' 7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c "$archive" | sha256sum -c -
+    mkdir -p "$build/vpx-src" "$build/vpx-obj"
+    tar -xzf "$archive" --strip-components=1 -C "$build/vpx-src"
+    (cd "$build/vpx-obj" && "$build/vpx-src/configure" --target=x86_64-linux-gcc --prefix="$prefix" \
+        --enable-static --disable-shared --disable-examples --disable-tools --disable-unit-tests --disable-docs --disable-vp9 &&
+        make -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" install)
+fi
+mkdir -p "$build/deb-stage"
+stage=$(mktemp -d "$build/deb-stage/pkg.XXXXXXXX")
+trap 'rm -r -- "$stage"' EXIT
+tag=$(cat internal/release/VERSION)
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.rc[1-9][0-9]*)?$ ]]
+version=${tag#v}
+package_version=${version/.rc/~rc}
+install -d "$stage/DEBIAN"
+sed "s/^Version:.*/Version: $package_version/" linux/control > "$stage/DEBIAN/control"
+mkdir -p "$stage/usr/bin"
+PKG_CONFIG_PATH="$prefix/lib/pkgconfig" CGO_CFLAGS="-I$prefix/include" CGO_LDFLAGS="-L$prefix/lib" CGO_ENABLED=1 \
+    go build -buildvcs=false -mod=readonly -trimpath \
+    -ldflags="-s -w -X main.version=$version" -o "$stage/usr/bin/landesk" ./cmd/host
+if readelf -d "$stage/usr/bin/landesk" | grep 'NEEDED.*libvpx'; then
+    echo 'The release binary must link the bundled libvpx archive.' >&2
+    exit 1
+fi
+install -Dm644 linux/desktop.py "$stage/usr/share/landesk/desktop.py"
+install -Dm644 linux/landesk.desktop "$stage/usr/share/applications/landesk.desktop"
+install -Dm644 "$root/app/landesk-service/landesk-128.png" "$stage/usr/share/icons/hicolor/128x128/apps/landesk.png"
+doc="$stage/usr/share/doc/landesk"
+install -Dm644 "$root/app/landesk/USAGE.zh-CN.md" "$doc/README.zh-CN.md"
+install -m644 "$root/LICENSE" "$doc/copyright"
+bash "$root/script/landesk-pairing-licenses" > "$doc/Pairing-LICENSES.txt"
+for file in LICENSE PATENTS; do
+    tar -xOzf "$archive" "libvpx-1.16.0/$file" > "$doc/libvpx-$file"
+done
+for module in github.com/klauspost/compress google.golang.org/protobuf golang.org/x/sys; do
+    dep=$(go list -mod=readonly -m -f '{{.Dir}}' "$module")
+    install -m644 "$dep/LICENSE" "$doc/${module##*/}-LICENSE"
+done
+compress=$(go list -mod=readonly -m -f '{{.Dir}}' github.com/klauspost/compress)
+install -m644 "$compress/zstd/internal/xxhash/LICENSE.txt" "$doc/xxhash-LICENSE"
+goroot=$(go env GOROOT)
+license="$goroot/LICENSE"
+[[ -f "$license" ]] || license="/usr/share/doc/$(basename "$goroot" | sed 's/^go-/golang-/')-go/copyright"
+install -m644 "$license" "$doc/go-LICENSE"
+out="$root/app/out/landesk"
+mkdir -p "$out"
+dpkg-deb --root-owner-group --build "$stage" "$out/landesk_${package_version}_amd64.deb"

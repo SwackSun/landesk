@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Produce the third-party notices for the authentication code in all three packages.
+set -euo pipefail
+cd "$(dirname "$0")/../app/landesk"
+for module in github.com/ProtonMail/go-srp github.com/ProtonMail/go-crypto github.com/ProtonMail/bcrypt \
+              github.com/cloudflare/circl github.com/cronokirby/saferith github.com/pkg/errors golang.org/x/crypto; do
+    dep=$(go list -mod=readonly -m -f '{{.Dir}}' "$module")
+    for license in "$dep"/LICENSE*; do
+        printf '%s (%s)\n\n' "$module" "${license##*/}"
+        cat "$license"
+        printf '\n\n'
+    done
+done

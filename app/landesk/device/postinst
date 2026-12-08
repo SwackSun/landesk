@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+settings="${IPKG_INSTROOT:-}/etc/cpz-control"
+# Older releases store "off" as an absent marker in an existing settings directory.
+# Set the initial preference only on a new installation.
+if [ ! -d "$settings" ]; then
+    umask 077
+    mkdir -m 0700 "$settings"
+    if ! printf 'enabled\n' > "$settings/autostart"; then
+        rmdir "$settings" 2>/dev/null || true
+        exit 1
+    fi
+fi
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+exec /etc/init.d/S85landesk start

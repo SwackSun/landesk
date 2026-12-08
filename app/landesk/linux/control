@@ -1,0 +1,10 @@
+Package: landesk
+Version: @VERSION@
+Architecture: amd64
+Section: net
+Priority: optional
+Maintainer: swacksun
+Depends: libc6 (>= 2.39), rustdesk (>= 1.5.3), python3, python3-tk, ffmpeg
+Description: LAN desktop sharing and remote control
+ Connect to paired desktops, review devices and sessions, or share the local
+ X11 desktop through RustDesk with per-session approval.

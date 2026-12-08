@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Build the controller update for an existing landesk-cpz board installation.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+out="$root/app/out/landesk"
+build="$root/app/build/landesk/zero-aarch64"
+if [[ $# == 1 && $1 == --package ]]; then
+    base="$root/app/rustdesk-cpz/dependencies/zero-runtime-1.0.17.ar"
+elif [[ $# == 2 && $1 == --base-ipk ]]; then
+    base=$(realpath "$2")
+elif [[ $# != 0 ]]; then
+    echo 'Usage: build-landesk-zero [--package | --base-ipk FILE]' >&2
+    exit 2
+fi
+mkdir -p "$build"
+cd "$root/app/landesk"
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -buildvcs=false -mod=readonly -trimpath \
+    -ldflags='-s -w' -o "$build/landesk-cpz" ./cmd/landesk-cpz
+
+if [[ -n ${base:-} ]]; then
+    # The release IPK supplies the board SDK's native helpers, init hooks and licenses.
+    # Keep the original baseline and the published 1.0.17 package usable.
+    base_hash=$(sha256sum "$base")
+    case ${base_hash%% *} in
+        2b48175f60c78b926621b1a18fab583753ab380e0110c975a4c5e87c088caa02|a565057fc332d60bc83684e0508465bbc876c372412cf417815ea2d0a2204b5f|d3096d030ad1a88b26d3e08f238b397049d086c359141750c5f8b7872cf6baa5) ;;
+        *) echo 'Unknown base IPK checksum' >&2; exit 1 ;;
+    esac
+    tag=$(cat internal/release/VERSION)
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.rc[1-9][0-9]*)?$ ]]
+    # Build the display manager and the player used for LCD output and 1080p streams.
+    cc=${ZERO_CC:-aarch64-linux-gnu-gcc}
+    # Use the firmware SDK for libc and the dynamic loader. libvpx remains static.
+    export PATH="$(dirname "$(command -v "$cc")"):$PATH"
+    sysroot=$("$cc" -print-sysroot)
+    drm=${DRM_INCLUDE_DIR:-$sysroot/usr/include/libdrm}
+    if [[ ! -f "$drm/drm.h" && -z ${DRM_INCLUDE_DIR:-} ]]; then drm="$sysroot/usr/include/drm"; fi
+    toolchain_id=$(printf '%s\n' "$(command -v "$cc")" "$("$cc" -dumpfullversion)" "$sysroot" | sha256sum | cut -c1-16)
+    prefix="$build/vpx-$toolchain_id"
+    archive="$root/app/rustdesk-cpz/dependencies/libvpx-1.16.0.tar.gz"
+    printf '%s  %s\n' 7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c "$archive" | sha256sum -c -
+    if [[ ! -f "$prefix/lib/libvpx.a" ]]; then
+        mkdir -p "$build/vpx-src" "$build/vpx-obj-$toolchain_id"
+        tar -xzf "$archive" --strip-components=1 -C "$build/vpx-src"
+        (
+            cd "$build/vpx-obj-$toolchain_id"
+            CC="$cc" CXX="${cc%gcc}g++" CROSS="${cc%gcc}" "$build/vpx-src/configure" --target=arm64-linux-gcc --prefix="$prefix" \
+                --enable-static --disable-shared --disable-examples --disable-tools --disable-unit-tests \
+                --disable-docs --disable-vp9 --disable-vp8-encoder
+            make -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+            make install
+        )
+    fi
+    native="$root/app/rustdesk-cpz/src"
+    "$cc" -O3 -s -I"$prefix/include" "$native/play.c" "$native/framebuffer.c" \
+        "$prefix/lib/libvpx.a" -lpthread -lm -o "$build/rustdesk-cpz-play-1080"
+    "$cc" -O2 -s -I"$drm" "$root/app/landesk/device/display.c" "$root/app/landesk/device/h264_display.c" \
+        -I"$native" "$native/framebuffer.c" \
+        -o "$build/cpz-display-1080"
+    for helper in cpz-display-1080 rustdesk-cpz-play-1080; do
+        readelf -l "$build/$helper" | grep 'Requesting program interpreter: /lib/ld-linux-aarch64.so.1' > /dev/null
+        readelf -d "$build/$helper" | grep 'NEEDED.*libc.so.6' > /dev/null
+    done
+    ln -sf cpz-display-1080 "$build/cpz-display"
+    archiver=${AR:-ar}
+    work="$root/app/build/landesk/ipk"
+    mkdir -p "$work"
+    cd "$work"
+    "$archiver" p "$base" data.tar.gz | gzip -dc > data.tar
+    binary=./usr/lib/landesk-cpz/landesk-cpz
+    manual=./usr/share/doc/landesk-cpz/README.md
+    entries=("$binary" ./usr/lib/landesk-cpz/cpz-display "$manual")
+    if [[ ${base_hash%% *} == d3096d030ad1a88b26d3e08f238b397049d086c359141750c5f8b7872cf6baa5 ]]; then
+        entries+=(./usr/lib/landesk-cpz/cpz-display-1080 ./usr/lib/landesk-cpz/rustdesk-cpz-play-1080
+                  ./usr/share/doc/landesk-cpz/Pairing-LICENSES.txt)
+    fi
+    # The public bootstrap contains only the retained files.
+    if [[ ${base_hash%% *} != 2b48175f60c78b926621b1a18fab583753ab380e0110c975a4c5e87c088caa02 ]]; then
+        tar --delete -f data.tar "${entries[@]}"
+    fi
+    tar --append -f data.tar --owner=0 --group=0 --mtime=@0 --mode=0644 \
+        --transform="s|^USAGE.zh-CN.md$|$manual|" -C "$root/app/landesk" USAGE.zh-CN.md
+    tar --append -f data.tar --owner=0 --group=0 --mtime=@0 --mode=0755 \
+        --transform='flags=r;s|^|./usr/lib/landesk-cpz/|' -C "$build" landesk-cpz cpz-display cpz-display-1080 rustdesk-cpz-play-1080
+    bash "$root/script/landesk-pairing-licenses" > Pairing-LICENSES.txt
+    tar --append -f data.tar --owner=0 --group=0 --mtime=@0 --mode=0644 \
+        --transform='s|^|./usr/share/doc/landesk-cpz/|' Pairing-LICENSES.txt
+    license_dir=./usr/share/licenses/landesk-cpz
+    install -Dm644 "$root/LICENSE" "$work/$license_dir/landesk/LICENSE"
+    install -Dm644 "$root/app/rustdesk-cpz/LICENSE" "$work/$license_dir/rustdesk-cpz/LICENSE"
+    install -Dm644 "${LGPL21_LICENSE:-/usr/share/common-licenses/LGPL-2.1}" "$work/$license_dir/glibc/COPYING.LIB"
+    install -m644 "$root/app/landesk/device/glibc-notice.txt" "$work/$license_dir/glibc/NOTICE"
+    tar --append -f data.tar --owner=0 --group=0 --mtime=@0 --mode=0644 \
+        "$license_dir/landesk/LICENSE" "$license_dir/rustdesk-cpz/LICENSE" "$license_dir/glibc/COPYING.LIB" "$license_dir/glibc/NOTICE"
+    gzip -nc data.tar > data.tar.gz
+    package_version=${tag#v}
+    package_version=${package_version/.rc/~rc}
+    "$archiver" p "$base" control.tar.gz | gzip -dc > control.tar
+    tar -xOf control.tar ./control | sed -e "s/^Version: .*/Version: ${package_version}/" \
+        -e 's/^Description:.*/Description: LAN remote desktop with connection-code pairing/' > control
+    tar --delete -f control.tar ./control ./postinst
+    tar --append -f control.tar --owner=0 --group=0 --mtime=@0 --mode=0644 ./control
+    tar --append -f control.tar --owner=0 --group=0 --mtime=@0 --mode=0755 \
+        -C "$root/app/landesk/device" ./postinst
+    gzip -nc control.tar > control.tar.gz
+    "$archiver" p "$base" debian-binary > debian-binary
+    "$archiver" crD landesk-cpz-aarch64.ipk debian-binary control.tar.gz data.tar.gz
+    mkdir -p "$out"
+    mv -f -- landesk-cpz-aarch64.ipk "$out/landesk-cpz-aarch64.ipk"
+fi
